@@ -1,12 +1,13 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 import { parseArgs } from 'node:util';
+import { createInterface } from 'node:readline/promises';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { formatBeans, generateWallet, parseBeans, signPayload, validateAddress } from '../src/crypto.mjs';
 import { approvalPayload, createGenesis, loadParams, quorum } from '../src/consensus.mjs';
 import { FrobeniusNode } from '../src/node.mjs';
 import { fetchJSON } from '../src/http.mjs';
-import { createTransfer } from '../src/wallet.mjs';
+import { DEFAULT_MAX_FEE, createTransfer, prepareTransfer } from '../src/wallet.mjs';
 
 const HELP = `frob - Frobenius Beans protocol v3 tools
 
@@ -15,20 +16,28 @@ const HELP = `frob - Frobenius Beans protocol v3 tools
                [--block-time SECONDS] [--reward BEANS] [--supply BEANS] [--out genesis.json]
   frob node --genesis genesis.json --data DIR [--port 8800] [--host 127.0.0.1] [--peer URL ...]
             [--public-url URL] [--validator-key wallet.json] [--min-fee BEANS] [--fast-start]
+            [--trust-proxy]
   frob info [--node URL]
   frob validators [--node URL]                                show the active validator set
   frob validators new --out update.json --validator FILE ...  draft a new set (needs --node)
   frob validators sign --wallet FILE --file update.json       add your approval (offline)
   frob validators submit --file update.json [--node URL]      hand it to a validator node
   frob balance (--address ADDRESS | --wallet FILE) [--node URL]
-  frob send --wallet FILE --to ADDRESS --amount BEANS [--fee BEANS] [--memo TEXT] [--node URL]
+  frob send --wallet FILE --to ADDRESS --amount BEANS [--fee BEANS] [--max-fee BEANS] [--memo TEXT]
+            [--genesis FILE | --chain-id ID] [--yes] [--node URL]
   frob tx --id ID [--node URL]
 
 --node defaults to $FROBENIUS_NODE or http://127.0.0.1:8800. Amounts are in Beans (6 decimals).
 A validator FILE is a wallet file or any JSON with "address" and "publicKey"; only the public
 parts are read. The node command also reads FROBENIUS_GENESIS, FROBENIUS_DATA_DIR, PORT,
 FROBENIUS_HOST, FROBENIUS_PEERS (comma-separated), FROBENIUS_PUBLIC_URL, and
-FROBENIUS_VALIDATOR_SEED (64 hex characters) when the matching option is omitted.`;
+FROBENIUS_VALIDATOR_SEED (64 hex characters) when the matching option is omitted.
+
+send shows the network, fee, and total, and asks before signing. A node cannot choose your fee
+beyond --max-fee (default ${formatBeans(DEFAULT_MAX_FEE)}) or your network once you pin it with --genesis, --chain-id, or
+$FROBENIUS_CHAIN_ID. --yes skips the question and therefore requires a pinned network.
+Behind a reverse proxy you run, start the node with --trust-proxy (or FROBENIUS_TRUST_PROXY=1) so
+its per-address limits apply to the real client address in X-Forwarded-For.`;
 
 const [command, ...rest] = process.argv.slice(2);
 const env = process.env;
@@ -93,13 +102,14 @@ const commands = {
       peer: { type: 'string', multiple: true, default: (env.FROBENIUS_PEERS ?? '').split(',').map(s => s.trim()).filter(Boolean) },
       'public-url': { type: 'string', default: env.FROBENIUS_PUBLIC_URL }, 'validator-key': { type: 'string' },
       'min-fee': { type: 'string', default: '0.001' }, 'fast-start': { type: 'boolean', default: false },
+      'trust-proxy': { type: 'boolean', default: env.FROBENIUS_TRUST_PROXY === '1' },
     });
     if (!o.genesis || !o.data) fail('--genesis and --data are required');
     const seed = o['validator-key'] ? readWallet(o['validator-key']).seed : env.FROBENIUS_VALIDATOR_SEED ?? null;
     const node = new FrobeniusNode({
       genesis: readJSON(o.genesis), dataDir: resolve(o.data), port: Number(o.port), host: o.host, peers: o.peer,
       publicUrl: o['public-url'] || null, validatorSeed: seed, minRelayFee: parseBeans(o['min-fee']),
-      verifyOnLoad: !o['fast-start'], dropPrivileges: env.FROBENIUS_DROP_PRIVILEGES === '1',
+      verifyOnLoad: !o['fast-start'], dropPrivileges: env.FROBENIUS_DROP_PRIVILEGES === '1', trustProxy: o['trust-proxy'],
     });
     await node.start();
     if (seed && !node.bft.isValidator) node.log({ event: 'warning', message: `${node.me.address} is not in the active validator set; running as an observer until it is added.` });
@@ -169,19 +179,47 @@ const commands = {
   async send() {
     const o = args({
       ...nodeOption, wallet: { type: 'string' }, to: { type: 'string' }, amount: { type: 'string' },
-      fee: { type: 'string' }, memo: { type: 'string', default: '' },
+      fee: { type: 'string' }, 'max-fee': { type: 'string' }, memo: { type: 'string', default: '' },
+      genesis: { type: 'string' }, 'chain-id': { type: 'string', default: env.FROBENIUS_CHAIN_ID }, yes: { type: 'boolean', default: false },
     });
     if (!o.wallet || !validateAddress(o.to) || !o.amount) fail('send needs --wallet, --to, and --amount');
     const wallet = readWallet(o.wallet);
+    const amount = parseBeans(o.amount);
+    // The network this wallet means to use, from a genesis file the user holds or an id they typed.
+    const expectedChainId = o.genesis ? loadParams(readJSON(o.genesis)).chainId : o['chain-id'] ?? null;
+    if (o.yes && expectedChainId === null) fail('--yes signs without asking, so it needs the network pinned with --genesis, --chain-id, or FROBENIUS_CHAIN_ID');
+    const url = new URL(o.node);
+    if (url.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
+      process.stderr.write(`frob: warning: ${url.host} is not reached over https; anyone on the path can alter what it reports.\n`);
+    }
     const info = await api(o.node, '/api/info');
     const account = await api(o.node, `/api/account?address=${wallet.address}`);
-    const fee = o.fee ? parseBeans(o.fee) : BigInt(info.minRelayFee);
+    const plan = prepareTransfer({
+      info, account, amount, expectedChainId,
+      fee: o.fee ? parseBeans(o.fee) : null, maxFee: o['max-fee'] ? parseBeans(o['max-fee']) : DEFAULT_MAX_FEE,
+    });
+    print([
+      `Network  ${plan.name}${plan.pinned ? ' (matches the network you pinned)' : ' (reported by the node, not pinned)'}`,
+      `         ${plan.chainId}`,
+      `From     ${wallet.address}`,
+      `To       ${o.to}`,
+      `Amount   ${formatBeans(amount)} Beans`,
+      `Fee      ${formatBeans(plan.fee)} Beans`,
+      `Total    ${formatBeans(amount + plan.fee)} Beans`,
+    ].join('\n'));
+    if (!o.yes) {
+      if (!process.stdin.isTTY) fail('Not signing without confirmation. Run this in a terminal, or pin the network and pass --yes.');
+      const prompt = createInterface({ input: process.stdin, output: process.stdout });
+      const answer = await prompt.question('Sign and send this transfer? [y/N] ');
+      prompt.close();
+      if (!/^y(es)?$/i.test(answer.trim())) fail('Cancelled. Nothing was signed.');
+    }
     const transaction = createTransfer({
-      seed: wallet.seed, from: wallet.address, chainId: info.chainId, to: o.to,
-      amount: parseBeans(o.amount), fee, nonce: account.nonce, memo: o.memo,
+      seed: wallet.seed, from: wallet.address, chainId: plan.chainId, to: o.to,
+      amount, fee: plan.fee, nonce: plan.nonce, memo: o.memo,
     });
     const result = await api(o.node, '/api/tx', { method: 'POST', body: transaction });
-    print(`Sent ${o.amount} Beans (fee ${formatBeans(fee)}). Transaction ${result.id} is ${result.status}.`);
+    print(`Sent ${formatBeans(amount)} Beans (fee ${formatBeans(plan.fee)}). Transaction ${result.id} is ${result.status}.`);
   },
 
   async tx() {

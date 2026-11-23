@@ -29,6 +29,11 @@ const CERTIFICATE_KEYS = ['height', 'round', 'hash', 'signatures'];
 
 /** A rule violation by the data itself (as opposed to an I/O or programming error). */
 export class ConsensusError extends Error {}
+/**
+ * A transfer whose key or signature is wrong. No honest node relays one, whatever
+ * its view of the chain, so a node may hold the sender of it to account.
+ */
+export class SignatureError extends ConsensusError {}
 
 export function requireThat(condition, message) {
   if (!condition) throw new ConsensusError(message);
@@ -177,8 +182,8 @@ export function checkTransactionShape(transaction, params) {
 
 /** The expensive part: the key must own the sender address and sign the payload. */
 export function checkTransactionAuth(transaction) {
-  requireThat(addressFromPublicKey(transaction.publicKey) === transaction.payload.from, 'Public key does not match sender address');
-  requireThat(verifyPayload(transaction.payload, transaction.publicKey, transaction.signature), 'Invalid transaction signature');
+  if (addressFromPublicKey(transaction.publicKey) !== transaction.payload.from) throw new SignatureError('Public key does not match sender address');
+  if (!verifyPayload(transaction.payload, transaction.publicKey, transaction.signature)) throw new SignatureError('Invalid transaction signature');
 }
 
 // ---------------------------------------------------------------- votes and certificates

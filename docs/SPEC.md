@@ -300,6 +300,28 @@ Reference-node defaults that operators may change without splitting the network:
   long-polls each peer for messages it has not seen. Messages for heights below the
   next one are dropped; messages two heights ahead trigger a sync. Equivocating
   messages are kept as evidence and not re-counted.
+- **Per-validator limits.** Round numbers are unbounded, so a node bounds what any
+  one validator can make it hold. It keeps a validator's messages for at most the 2
+  newest rounds beyond its own (and the 2 newest rounds buffered for the next
+  height); an honest validator only moves forward, so a node that fell behind still
+  learns where the others are. Only the first equivocation per validator, round, and
+  type is reported and relayed, with one conflicting block kept in case a quorum
+  commits it. A validator may introduce 200 new messages in a burst and then 6 per
+  precommit timeout, twice an honest validator's fastest pace; the bus keeps each
+  validator's newest 64 messages, of which at most 4 are proposals. Messages over a
+  limit are dropped: not stored, not relayed. Dropping can delay this node but
+  cannot make it accept a different block.
+- **Per-address limits.** Each client address (an IPv4 address or an IPv6 /64) has
+  a budget of 2,000 units refilling at 400 a second. A request costs 1 (100 for
+  `/p2p/blocks`), plus 1 per 16 KiB uploaded, plus 100 for each *strike*: input no
+  honest client sends whatever its view of the chain, namely a consensus message or
+  transfer with a bad signature or malformed fields, or a body that is not JSON. A
+  client in debt gets `429` with `Retry-After` until its budget recovers, about 5
+  seconds after it stops. No address may hold more than half of the request slots.
+  Rejections that depend on the receiver's state (a stale nonce, a full pool, a
+  validator not yet in the set) are never strikes. Behind a reverse proxy, start the
+  node with `--trust-proxy` so the limits apply to the last address in
+  `X-Forwarded-For` rather than to the proxy.
 - **Startup.** Stored blocks are replayed with full verification by default.
   `--fast-start` trusts this node's own earlier checks of signatures and certificates
   but still applies every state transition.
@@ -371,8 +393,13 @@ list them as v3 genesis allocations.
 - Validator keys are hot: the seed sits on the server that signs votes.
 - Certificates carry one 3.3 KB signature per validator, so the design is practical
   up to roughly 100 validators; beyond that, committees would be needed.
-- No per-IP rate limiting. A peer can make a node verify many bad signatures.
+- Per-address and per-validator limits (section 11) bound what one address or one
+  validator can make a node do. They do not stop an attacker with many addresses;
+  a public node still needs network-level protection in front of it.
 - Proposals are downloaded from every peer that has them before de-duplication.
 - Ledger balances are kept in memory; the indexes are on disk.
-- No light clients: a wallet trusts the node it talks to.
+- No light clients: a wallet trusts the node it talks to for balances, history, and
+  confirmation. The command-line wallet does not trust it for what to sign: it caps
+  the fee a node can suggest, checks the network against a pinned genesis or chain
+  id, and shows the transfer before signing.
 - Gossip is HTTP push plus long-poll; a streaming transport would reduce latency.

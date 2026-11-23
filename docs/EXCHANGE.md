@@ -103,7 +103,9 @@ any implementation in another language.
 
 Read the destination node's `minRelayFee` from `/api/info`. The reference default
 is 1,000 atomic units (0.001 Bean); this is node policy, not a universal consensus
-minimum. The mempool permits up to 25 pending transactions per sender by default.
+minimum. Treat the reported value as a suggestion: enforce your own upper bound
+before signing, as the reference wallet does, and never take `chainId` from the
+node you are about to submit to. The mempool permits up to 25 pending transactions per sender by default.
 
 Before broadcasting, persist the withdrawal request, reserved nonce, complete
 payload, transaction ID, and signed envelope. The transaction ID is

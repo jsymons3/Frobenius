@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+Security hardening. None of these change block or transaction validity, signed
+payloads, or stored data, so patched and unpatched nodes interoperate.
+
+- **Wallet.** `frob send` no longer signs whatever fee and network the node
+  reports. It caps a node-suggested fee (`--max-fee`, default 0.01 Bean), checks
+  the network against `--genesis`, `--chain-id`, or `FROBENIUS_CHAIN_ID`, shows the
+  transfer, and asks before signing. `--yes` skips the question and requires a
+  pinned network. Previously a dishonest or impersonated node could have a wallet
+  sign away its balance as a fee, or sign a transfer for another network.
+- **Per-address limits.** The HTTP listener budgets each client address, charging
+  most for input no honest client sends (bad signatures, malformed messages), and
+  answers `429` with `Retry-After` to a client in debt. `--trust-proxy` applies the
+  limits to the client address a reverse proxy reports.
+- **Per-validator limits.** A node keeps a validator's messages for only its 2
+  newest rounds ahead, reports only the first equivocation per round and type,
+  stops validating and storing every conflicting proposal block, limits how fast a
+  validator can introduce messages, and bounds each validator's share of the relay
+  buffer. Previously one validator could make every node store, validate, and
+  relay messages without limit.
+- A message the engine already holds is no longer stored and relayed again after
+  it leaves the relay buffer.
+
 ## 0.4.0-alpha.1
 
 Initial standalone experimental source release, extracted from the corrected

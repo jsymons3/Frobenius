@@ -2,12 +2,12 @@ import { mkdirSync, chmodSync, chownSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { generateWallet, signPayload, validateAddress } from './crypto.mjs';
-import { ConsensusError, buildBlock, checkValidatorUpdate, loadParams, proposerAt, transactionId } from './consensus.mjs';
+import { ConsensusError, SignatureError, buildBlock, checkValidatorUpdate, loadParams, proposerAt, transactionId } from './consensus.mjs';
 import { Chain, MAX_SYNC_RESPONSE_BYTES } from './chain.mjs';
 import { Mempool, PolicyError } from './mempool.mjs';
 import { SQLiteStore } from './store.mjs';
 import { Tendermint } from './bft.mjs';
-import { HTTPError, fetchJSON, startServer } from './http.mjs';
+import { HTTPError, RateLimiter, fetchJSON, startServer } from './http.mjs';
 
 export const SOFTWARE = 'frobenius-node/0.4.0-alpha.1';
 const HASH = /^[0-9a-f]{96}$/;
@@ -23,9 +23,25 @@ function normalizePeer(value) {
 }
 
 function badRequest(error) {
+  // Only a wrong key or signature counts against the sender: every other
+  // rejection can happen to an honest relay whose view of the chain differs.
+  if (error instanceof SignatureError) return new HTTPError(400, error.message, { strikes: 1 });
   if (error instanceof ConsensusError || error instanceof PolicyError) return new HTTPError(400, error.message);
   return error;
 }
+
+// Consensus rejections that depend only on the message itself, never on which
+// validator set or height the receiver is at.
+const OBJECTIVE_REJECTIONS = new Set(['malformed', 'not an object', 'unknown message type', 'wrong fields', 'bad height', 'bad round', 'bad hash', 'bad valid round', 'bad signature']);
+// Stored messages per validator on the bus, and how many of them may be proposals
+// (which carry a whole block).
+const BUS_MESSAGES_PER_VALIDATOR = 64;
+const BUS_PROPOSALS_PER_VALIDATOR = 4;
+// A validator's burst of new messages, and its sustained allowance per precommit
+// timeout. An honest validator signs at most three messages a round and a round
+// that fails lasts at least one precommit timeout, so this is twice its fastest pace.
+const VALIDATOR_BURST = 200;
+const VALIDATOR_MESSAGES_PER_TIMEOUT = 6;
 
 /**
  * A node: stores and serves the chain, relays transfers and consensus messages, and
@@ -40,7 +56,7 @@ export class FrobeniusNode {
   constructor({
     genesis, dataDir, store, port = 8800, host = '127.0.0.1', peers = [], publicUrl = null, validatorSeed = null,
     minRelayFee = 1_000n, maxPeers = 12, pollInterval = 3_000, discover = true, verifyOnLoad = true,
-    timeouts = {}, maxFutureDrift = 15 * 60_000, dropPrivileges = false, log = defaultLog,
+    timeouts = {}, maxFutureDrift = 15 * 60_000, dropPrivileges = false, rateLimit = {}, trustProxy = false, log = defaultLog,
   }) {
     this.params = loadParams(genesis);
     if (!store && (typeof dataDir !== 'string' || !isAbsolute(dataDir))) throw new Error('The data directory must be an absolute path.');
@@ -52,7 +68,7 @@ export class FrobeniusNode {
       this.me = { address: wallet.address, publicKey: wallet.publicKey };
       this.sign = payload => signPayload(payload, validatorSeed).signature;
     }
-    this.options = { dataDir, store, port, host, publicUrl: publicUrl && normalizePeer(publicUrl), minRelayFee, maxPeers, pollInterval, discover, verifyOnLoad, timeouts, maxFutureDrift, dropPrivileges };
+    this.options = { dataDir, store, port, host, publicUrl: publicUrl && normalizePeer(publicUrl), minRelayFee, maxPeers, pollInterval, discover, verifyOnLoad, timeouts, maxFutureDrift, dropPrivileges, rateLimit, trustProxy };
     this.log = log;
     this.pendingUpdate = null;
     this.peers = new PeerSet(this, peers);
@@ -86,7 +102,10 @@ export class FrobeniusNode {
         log: entry => { if (entry.event !== 'round' || entry.round > 0) this.log({ scope: 'consensus', ...entry }); },
       });
       this.bft.setValidators(this.chain.validators);
-      this.server = await startServer({ routes: this.#routes(), port: this.options.port, host: this.options.host, maxInFlight: 64, log: this.log });
+      this.server = await startServer({
+        routes: this.#routes(), port: this.options.port, host: this.options.host, maxInFlight: 64, log: this.log,
+        limiter: this.options.rateLimit === false ? null : new RateLimiter(this.options.rateLimit), trustProxy: this.options.trustProxy,
+      });
     } catch (error) {
       store.close();
       throw error;
@@ -321,6 +340,7 @@ export class FrobeniusNode {
         handler: () => json({ protocol: 3, software: SOFTWARE, chainId: this.params.chainId, height: this.chain.height, tipHash: this.chain.tip.hash, publicUrl: this.options.publicUrl, validator: this.bft.isValidator }),
       },
       'GET /p2p/blocks': {
+        cost: 100, // a response can run to tens of megabytes
         handler: ({ query }) => {
           const from = Number(query.get('from'));
           const limit = Math.min(Math.max(Math.trunc(Number(query.get('limit'))) || 100, 1), 100);
@@ -354,8 +374,13 @@ export class FrobeniusNode {
           if (!Array.isArray(entries) || entries.length > 50) throw new HTTPError(400, 'Send at most 50 consensus messages.');
           const from = this.peers.identify(request);
           let accepted = 0;
-          for (const entry of entries) if (this.bus.receive(entry, from).status === 'accepted') accepted += 1;
-          return json({ accepted });
+          let strikes = 0;
+          for (const entry of entries) {
+            const result = this.bus.receive(entry, from);
+            if (result.status === 'accepted') accepted += 1;
+            if (result.status === 'rejected' && OBJECTIVE_REJECTIONS.has(result.reason)) strikes += 1;
+          }
+          return { body: { accepted }, strikes };
         },
       },
       'POST /p2p/tx': { handler: ({ body, request }) => { try { return json(this.submitTransaction(body, { from: this.peers.identify(request) })); } catch (error) { throw badRequest(error); } } },
@@ -383,9 +408,10 @@ class ConsensusBus {
   #keys = new Set();
   #seq = 0;
   #waiters = new Set();
+  #allowances = new Map(); // validator -> { tokens, at }
   session = randomBytes(8).toString('hex');
 
-  constructor(node) { this.#node = node; }
+  constructor(node, { now = Date.now } = {}) { this.#node = node; this.now = now; }
   get seq() { return this.#seq; }
 
   /** A message this node signed itself. */
@@ -406,12 +432,40 @@ class ConsensusBus {
       return { status: 'ahead' };
     }
     if (this.#keys.has(messageKey(message))) return { status: 'duplicate' };
-    const reason = this.#node.bft.verify(message);
+    const bft = this.#node.bft;
+    const reason = bft.verify(message);
     if (reason !== null) return { status: 'rejected', reason };
-    const status = this.#node.bft.receive(message, block);
-    if (status === 'rejected') return { status };
-    if (this.#add({ message, block })) this.#node.peers.broadcast('/p2p/consensus', { messages: [{ message, block }] }, from);
+    // The signature is the validator's own, so what follows is charged to it. A
+    // message the engine already holds is free: replaying a validator's old
+    // messages must not use up the allowance for its new ones.
+    // It is also not stored or relayed again, or anyone could re-flood the network with it.
+    if (bft.has(message)) return { status: 'duplicate' };
+    const allowance = this.#allowance(message.validator);
+    if (allowance.tokens < 1) return { status: 'dropped', reason: 'validator is sending too fast' };
+    const status = bft.receive(message, block);
+    if (status === 'rejected' || status === 'dropped') return { status };
+    // A conflicting proposal is relayed as evidence; its block only if the engine checked and kept it.
+    const relayed = { message, block: status === 'equivocation' && message.type === 'proposal' && !bft.hasBlock(message.hash) ? null : block };
+    if (this.#add(relayed)) {
+      allowance.tokens -= 1;
+      this.#node.peers.broadcast('/p2p/consensus', { messages: [relayed] }, from);
+    }
     return { status };
+  }
+
+  /** New messages a validator may still introduce; refills at twice an honest validator's fastest pace. */
+  #allowance(validator) {
+    const now = this.now();
+    let allowance = this.#allowances.get(validator);
+    if (!allowance) {
+      if (this.#allowances.size >= 1_000) this.#allowances.delete(this.#allowances.keys().next().value);
+      allowance = { tokens: VALIDATOR_BURST, at: now };
+      this.#allowances.set(validator, allowance);
+    }
+    const perMillisecond = VALIDATOR_MESSAGES_PER_TIMEOUT / Math.max(1, this.#node.bft.timeouts.precommit);
+    allowance.tokens = Math.min(VALIDATOR_BURST, allowance.tokens + Math.max(0, now - allowance.at) * perMillisecond);
+    allowance.at = now;
+    return allowance;
   }
 
   #add({ message, block }) {
@@ -419,6 +473,19 @@ class ConsensusBus {
     if (this.#keys.has(key)) return false;
     this.#keys.add(key);
     this.#entries.push({ seq: ++this.#seq, message, block: block ?? null });
+    // Keep each validator's newest messages only, so no one signer can fill the bus.
+    let messages = 0;
+    let proposals = 0;
+    for (let i = this.#entries.length - 1; i >= 0; i -= 1) {
+      const entry = this.#entries[i];
+      if (entry.message.validator !== message.validator) continue;
+      messages += 1;
+      if (entry.message.type === 'proposal') proposals += 1;
+      if (messages > BUS_MESSAGES_PER_VALIDATOR || (entry.message.type === 'proposal' && proposals > BUS_PROPOSALS_PER_VALIDATOR)) {
+        this.#keys.delete(messageKey(entry.message));
+        this.#entries.splice(i, 1);
+      }
+    }
     if (this.#entries.length > 5_000) this.#keys.delete(messageKey(this.#entries.shift().message));
     for (const wake of this.#waiters) wake();
     return true;

@@ -20,7 +20,15 @@ const MESSAGE_KEYS = {
   prevote: ['type', 'chainId', 'height', 'round', 'hash', 'validator', 'signature'],
   precommit: ['type', 'chainId', 'height', 'round', 'hash', 'validator', 'signature'],
 };
-const DEFAULT_TIMEOUTS = { propose: 3_000, prevote: 1_000, precommit: 1_000, delta: 500, max: 60_000 };
+export const DEFAULT_TIMEOUTS = { propose: 3_000, prevote: 1_000, precommit: 1_000, delta: 500, max: 60_000 };
+// How many rounds beyond the current one a single validator may occupy, here and
+// in the buffer for the next height. Round numbers are otherwise unbounded, so
+// without this one validator could make every node store messages without limit.
+// An honest validator only moves forward, so its newest rounds are the ones kept:
+// a node that fell behind still learns where the others are and can skip there.
+// Dropping a message never affects safety, only what this node hears.
+export const ROUNDS_AHEAD_PER_VALIDATOR = 2;
+const TYPES = ['proposal', 'prevote', 'precommit'];
 
 // Inputs arrive as ordinary JSON. Keep our own immutable snapshot so a caller or
 // a later proposal cannot change the body that was validated for a header hash.
@@ -60,7 +68,9 @@ export class Tendermint {
   #precommits = new Map();  // round -> Map(validator -> message)
   #flags = new Map();       // round -> once-only rule guards
   #mine = new Map();        // round -> { proposal?, prevote?, precommit? } (persisted)
-  #next = [];               // messages for height + 1
+  #next = new Map();        // validator -> Map(round -> Map(type -> { message, block })) for height + 1
+  #ahead = new Map();       // validator -> Set(rounds beyond ours that hold its messages)
+  #conflicts = new Map();   // type:round:validator already reported as equivocation -> conflicting block hash kept, or null
   #timers = new Set();
   #pending = null;          // { round, hash } decided without the block
 
@@ -82,6 +92,24 @@ export class Tendermint {
   get isValidator() { return this.#me !== null && this.#keys.has(this.#me); }
   get quorum() { return this.#q; }
   get pending() { return this.#pending; }
+  get timeouts() { return { ...this.#timeouts }; }
+
+  /** Whether this exact signed message is already recorded or buffered. */
+  has(message) {
+    if (message === null || typeof message !== 'object') return false;
+    const { type, height, round, validator, hash } = message;
+    if (height === this.#height + 1) return this.#next.get(validator)?.get(round)?.get(type)?.message.hash === hash;
+    if (height !== this.#height) return false;
+    if (type === 'proposal') {
+      const existing = this.#proposals.get(round)?.message;
+      return existing !== undefined && existing.validator === validator && existing.hash === hash;
+    }
+    const existing = (type === 'prevote' ? this.#prevotes : type === 'precommit' ? this.#precommits : null)?.get(round)?.get(validator);
+    return existing !== undefined && existing.hash === hash;
+  }
+
+  /** Whether a validated body for this block hash is held for the current height. */
+  hasBlock(hash) { return this.#blocks.has(hash); }
 
   setValidators(list) {
     this.#validators = list.map(entry => ({ address: entry.address, publicKey: entry.publicKey }));
@@ -104,7 +132,8 @@ export class Tendermint {
     this.#pending = null;
     this.#locked = { round: -1, hash: null };
     this.#valid = { round: -1, hash: null };
-    for (const map of [this.#proposals, this.#blocks, this.#prevotes, this.#precommits, this.#flags, this.#mine]) map.clear();
+    for (const map of [this.#proposals, this.#blocks, this.#prevotes, this.#precommits, this.#flags, this.#mine, this.#ahead]) map.clear();
+    this.#conflicts.clear();
     let round = 0;
     if (wal && wal.height === height) {
       this.#locked = { ...wal.locked };
@@ -138,8 +167,10 @@ export class Tendermint {
       round = wal.round;
       this.#log({ event: 'resumed', height, round });
     }
-    const buffered = this.#next;
-    this.#next = [];
+    const buffered = [];
+    for (const rounds of this.#next.values()) for (const types of rounds.values()) buffered.push(...types.values());
+    buffered.sort((a, b) => a.message.round - b.message.round || TYPES.indexOf(a.message.type) - TYPES.indexOf(b.message.type));
+    this.#next = new Map();
     this.#startRound(round);
     for (const { message, block } of buffered) if (this.verify(message) === null) this.receive(message, block);
   }
@@ -172,7 +203,9 @@ export class Tendermint {
 
   /**
    * Feed a verified message. Returns accepted | duplicate | equivocation | buffered
-   * (next height) | ahead (we are behind) | ignored | rejected.
+   * (next height) | ahead (we are behind) | ignored | rejected | dropped. A dropped
+   * message is well-formed but exceeds what one validator may have stored (too
+   * many rounds ahead, or a repeated equivocation); it is neither kept nor relayed.
    */
   receive(message, block = null) {
     if (message.height === this.#height + 1) {
@@ -181,8 +214,7 @@ export class Tendermint {
       // state-dependent validation still waits until this height starts.
       const copy = message.type === 'proposal' ? this.#bodySnapshot(block, message.hash) : null;
       if (message.type === 'proposal' && !copy) return 'rejected';
-      if (this.#next.length < 10_000) this.#next.push({ message: immutableCopy(message), block: copy });
-      return 'buffered';
+      return this.#buffer(message, copy);
     }
     if (message.height > this.#height + 1) return 'ahead';
     if (message.height !== this.#height || this.#decided) return 'ignored';
@@ -190,12 +222,90 @@ export class Tendermint {
     if (message.type === 'proposal') {
       if (message.validator !== this.proposer(message.round)) return 'rejected';
     }
+    if (!this.has(message) && !this.#admit(message.validator, message.round)) return 'dropped';
     const status = this.#record(message, block);
     if (status === 'accepted') {
       this.#maybeSkip(message.round);
       this.#evaluate();
+    } else if (this.#pending && this.#blocks.has(this.#pending.hash)) {
+      // A conflicting proposal carried the block a quorum already precommitted.
+      this.#evaluate();
     }
     return status;
+  }
+
+  /** Hold a message for the next height: per validator, its newest few rounds, one message of each type. */
+  #buffer(message, block) {
+    const { validator, round, type } = message;
+    let rounds = this.#next.get(validator);
+    if (!rounds) {
+      // Bounded by the size of a validator set even if that set is about to change.
+      if (this.#next.size >= 2 * Math.max(this.#validators.length, 1)) return 'dropped';
+      rounds = new Map();
+      this.#next.set(validator, rounds);
+    }
+    let types = rounds.get(round);
+    if (!types) {
+      if (rounds.size >= ROUNDS_AHEAD_PER_VALIDATOR) {
+        const lowest = Math.min(...rounds.keys());
+        if (round < lowest) return 'dropped';
+        rounds.delete(lowest);
+      }
+      types = new Map();
+      rounds.set(round, types);
+    }
+    const existing = types.get(type);
+    if (existing) return existing.message.hash === message.hash ? 'buffered' : 'dropped';
+    types.set(type, { message: immutableCopy(message), block });
+    return 'buffered';
+  }
+
+  /**
+   * Make room for a validator's message in a round beyond ours, forgetting its
+   * oldest such round if it already occupies its share. False if the message is
+   * older than everything kept for that validator.
+   */
+  #admit(validator, round) {
+    if (round <= this.#round) return true;
+    let rounds = this.#ahead.get(validator);
+    if (!rounds) { rounds = new Set(); this.#ahead.set(validator, rounds); }
+    for (const kept of rounds) if (kept <= this.#round) rounds.delete(kept);
+    if (rounds.has(round)) return true;
+    if (rounds.size >= ROUNDS_AHEAD_PER_VALIDATOR) {
+      const lowest = Math.min(...rounds);
+      if (round < lowest) return false;
+      rounds.delete(lowest);
+      this.#forget(validator, lowest);
+    }
+    rounds.add(round);
+    return true;
+  }
+
+  #forget(validator, round) {
+    for (const table of [this.#prevotes, this.#precommits]) {
+      const votes = table.get(round);
+      if (votes?.delete(validator) && votes.size === 0) table.delete(round);
+    }
+    const proposal = this.#proposals.get(round);
+    if (proposal?.message.validator === validator) {
+      this.#proposals.delete(round);
+      this.#release(proposal.message.hash);
+    }
+    for (const type of TYPES) {
+      const key = `${type}:${round}:${validator}`;
+      const kept = this.#conflicts.get(key);
+      this.#conflicts.delete(key);
+      if (kept) this.#release(kept);
+    }
+  }
+
+  /** Drop a validated block body that nothing refers to any more. */
+  #release(hash) {
+    if (hash === this.#valid.hash || hash === this.#locked.hash || hash === this.#pending?.hash) return;
+    for (const proposal of this.#proposals.values()) if (proposal.message.hash === hash) return;
+    for (const kept of this.#conflicts.values()) if (kept === hash) return;
+    for (const mine of this.#mine.values()) if (mine.proposal?.message.hash === hash) return;
+    this.#blocks.delete(hash);
   }
 
   // ------------------------------------------------------------ bookkeeping
@@ -203,13 +313,20 @@ export class Tendermint {
   #record(message, block) {
     const { type, round, validator } = message;
     if (type === 'proposal') {
+      const existing = this.#proposals.get(round);
+      if (existing && existing.message.hash !== message.hash) {
+        // The first conflicting proposal is evidence, and its block is kept in case
+        // a quorum precommits it. Validating and storing every further one would
+        // let a proposer fill memory, so later ones are dropped unless they carry
+        // the block a quorum has already precommitted.
+        const repeated = this.#conflicts.has(`proposal:${round}:${validator}`);
+        if (repeated && this.#pending?.hash !== message.hash) return 'dropped';
+        const kept = this.#validatedBlock(block, message.hash) ? message.hash : null;
+        return this.#equivocation(existing.message, message, repeated ? undefined : kept);
+      }
       const validated = this.#validatedBlock(block, message.hash);
       if (!validated) return 'rejected';
-      const existing = this.#proposals.get(round);
-      if (existing) {
-        if (existing.message.hash !== message.hash) { this.#equivocation(existing.message, message); return 'equivocation'; }
-        return 'duplicate';
-      }
+      if (existing) return 'duplicate';
       this.#proposals.set(round, { message: immutableCopy(message), block: validated });
       return 'accepted';
     }
@@ -217,18 +334,20 @@ export class Tendermint {
     let votes = table.get(round);
     if (!votes) { votes = new Map(); table.set(round, votes); }
     const existing = votes.get(validator);
-    if (existing) {
-      if (existing.hash !== message.hash) { this.#equivocation(existing, message); return 'equivocation'; }
-      return 'duplicate';
-    }
+    if (existing) return existing.hash !== message.hash ? this.#equivocation(existing, message, null) : 'duplicate';
     votes.set(validator, immutableCopy(message));
     return 'accepted';
   }
 
-  #equivocation(first, second) {
+  #equivocation(first, second, keptBlock) {
     // Two conflicting signed messages from one validator for the same height, round,
     // and type: proof of misbehavior. Kept as evidence; slashing is future work.
+    // One conflicting pair proves it, so only the first is reported and relayed.
+    const key = `${first.type}:${first.round}:${first.validator}`;
+    if (this.#conflicts.has(key)) return 'dropped';
+    this.#conflicts.set(key, keptBlock ?? null);
     this.#log({ event: 'equivocation', validator: first.validator, type: first.type, height: first.height, round: first.round, first: first.hash, second: second.hash });
+    return 'equivocation';
   }
 
   #count(votes, hash) {

@@ -123,9 +123,40 @@ a public URL. Configure several independently operated peers for resilience.
 
 The service has no built-in API authentication or private-key RPC. Its wallet and
 peer endpoints share a listener. Transfers and validator updates require their
-protocol signatures, but connection limits alone are not adequate public-service
-abuse protection. Review [known gaps](SPEC.md#15-known-gaps-before-a-mainnet)
+protocol signatures. The node limits what each client address and each validator
+can make it do ([node policy](SPEC.md#11-node-policy-not-consensus)), which stops a
+single source from exhausting it but is not adequate public-service abuse
+protection by itself. Review [known gaps](SPEC.md#15-known-gaps-before-a-mainnet)
 before exposing an instance.
+
+Behind a reverse proxy or tunnel that you run, every request reaches the node from
+the proxy's address, so all clients would share one budget and one abusive client
+could have everyone refused. Start the node with `--trust-proxy` (or
+`FROBENIUS_TRUST_PROXY=1`) to apply the limits to the last address in
+`X-Forwarded-For`, which the proxy appends. Use it only when the node's port is
+reachable through that proxy alone; a client that can connect directly could
+otherwise claim any address.
+
+## Sending a transfer
+
+```bash
+node bin/frob.mjs send --wallet .local/keys/v1.json --to beans1... --amount 10 \
+  --genesis .local/genesis.json --node http://127.0.0.1:8800
+```
+
+`send` prints the network, sender, recipient, amount, fee, and total, then asks
+before it signs. The node supplies the nonce and its minimum fee, but it is not
+trusted to choose what you sign:
+
+- The fee is the node's minimum only up to `--max-fee` (default 0.01 Bean). Above
+  that the wallet stops unless you pass `--fee` or raise `--max-fee` yourself.
+- `--genesis FILE`, `--chain-id ID`, or `FROBENIUS_CHAIN_ID` pins the network. If
+  the node reports a different one, nothing is signed. Without a pin the wallet
+  shows the network the node reported and marks it as not pinned.
+- `--yes` skips the question, for scripts. It requires a pinned network.
+
+Reach a node on another machine over HTTPS. Over plain HTTP, anyone on the path
+can change what the node appears to say; the wallet warns when it sees this.
 
 ## Observer container
 
