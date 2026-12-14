@@ -117,7 +117,8 @@ describe('rate limits on a node', () => {
   });
 
   it('holds forged transfers against the sender, but not transfers that are merely out of date', async () => {
-    const url = await start();
+    // No refill: the count below then depends on the charges alone, not on how fast this machine verifies signatures.
+    const url = await start({ rateLimit: { refillPerSecond: 0 } });
     const chain = new Chain(nodes.at(-1).params, new MemoryStore());
     const stale = transfer(chain, wallet(1), wallet(2), BEAN, { nonce: 7 });
     for (let i = 0; i < 40; i += 1) {
