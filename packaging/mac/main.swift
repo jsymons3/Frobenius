@@ -33,9 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusLabel.stringValue = "Stopping…"
         openButton.isEnabled = false
         child.terminate() // SIGTERM: the wallet locks and the node closes its database.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            guard let self = self, self.child.isRunning else { return }
-            kill(self.child.processIdentifier, SIGKILL)
+        let pid = child.processIdentifier
+        DispatchQueue.global().asyncAfter(deadline: .now() + 8) { [weak self] in
+            if self?.child.isRunning == true { kill(pid, SIGKILL) }
         }
         return .terminateLater
     }
@@ -72,8 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         child.terminationHandler = { [weak self] process in
             let status = process.terminationStatus
-            // A moment for the last lines of output to arrive first.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.walletStopped(status: status) }
+            // A moment for the last lines of output to arrive first. Delivered through the run
+            // loop in every mode, so it also arrives while Quit is waiting for it.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { self?.walletStopped(status: status) }
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
         }
         do {
             try child.run()
@@ -99,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if quitting { return NSApp.reply(toApplicationShouldTerminate: true) }
         // `frob app` ends at once when a wallet is already running from a terminal. Its page has
         // been opened, and that terminal keeps it going.
-        if status == 0 && output.contains("already running") { return NSApp.terminate(nil) }
+        if status == 0 && output.contains("already running") { return quitSoon() }
         let lines = output.split(separator: "\n").map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -107,7 +111,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = lines.isEmpty ? "It ended without saying why." : lines.suffix(6).joined(separator: "\n")
         alert.addButton(withTitle: "Quit")
         alert.runModal()
-        NSApp.terminate(nil)
+        quitSoon()
+    }
+
+    // Quit from the run loop rather than from inside a block on the main queue.
+    private func quitSoon() {
+        NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
     }
 
     @objc private func openWallet(_ sender: Any?) {
@@ -200,7 +209,11 @@ NSApplication.shared.delegate = delegate
 // Log out, shut down and `kill` send SIGTERM. Treat it as Quit so the node closes its database.
 signal(SIGTERM, SIG_IGN)
 let terminationSignal = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-terminationSignal.setEventHandler { NSApp.terminate(nil) }
+terminationSignal.setEventHandler {
+    // Hand over to the run loop. Quitting waits for the wallet to stop, and that wait cannot
+    // finish from inside a block on the main queue, which is what this handler is.
+    NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+}
 terminationSignal.resume()
 NSApplication.shared.setActivationPolicy(.regular)
 NSApplication.shared.run()

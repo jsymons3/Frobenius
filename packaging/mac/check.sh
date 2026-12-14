@@ -40,11 +40,19 @@ stopped() {
   return 1
 }
 
+gone() {
+  for _ in $(seq 1 30); do
+    kill -0 "$LAUNCHER_PID" 2>/dev/null || return 0
+    sleep 0.5
+  done
+  return 1
+}
+
 start
 url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' "$PORT_FILE")
-page=$(curl --silent --show-error --location --cookie-jar "$DATA/cookies" --cookie "$DATA/cookies" "$url")
+page=$(curl --silent --show-error --max-time 15 --location --cookie-jar "$DATA/cookies" --cookie "$DATA/cookies" "$url")
 [[ "$page" == *"<title>"*Frobenius* ]] || fail "the wallet page did not load from $url"
-state=$(curl --silent --show-error --cookie "$DATA/cookies" "${url%%/\?*}/app/state")
+state=$(curl --silent --show-error --max-time 15 --cookie "$DATA/cookies" "${url%%/\?*}/app/state")
 [[ "$state" == *'"wallet"'* ]] || fail "the wallet did not answer: $state"
 echo "ok: the app started and served the wallet page"
 if [ -n "${SCREENSHOT:-}" ]; then sleep 2; screencapture -x "$SCREENSHOT" || true; fi
@@ -52,14 +60,13 @@ if [ -n "${SCREENSHOT:-}" ]; then sleep 2; screencapture -x "$SCREENSHOT" || tru
 # The app treats this signal as Quit, so this takes the same path as the menu and the button.
 kill -TERM "$LAUNCHER_PID"
 stopped || fail "the wallet and node kept running after the app was asked to quit"
-wait "$LAUNCHER_PID" 2>/dev/null || true
+gone || fail "the app stopped its wallet and node but did not quit"
 LAUNCHER_PID=
 echo "ok: quitting stopped the wallet and node"
 
 # Kill the launcher outright: the wallet and node must not be left running unseen.
 start
 kill -9 "$LAUNCHER_PID"
-wait "$LAUNCHER_PID" 2>/dev/null || true
 LAUNCHER_PID=
 stopped || fail "the wallet and node kept running after the app was killed"
 echo "ok: killing the app stopped the wallet and node"

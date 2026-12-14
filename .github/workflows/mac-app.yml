@@ -21,6 +21,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Universal .dmg
@@ -74,6 +78,7 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
         run: packaging/mac/build.sh
       - name: Check that the app starts, serves the wallet and stops
+        timeout-minutes: 5
         env:
           SCREENSHOT: dist/mac/screenshot.png
         run: packaging/mac/check.sh
