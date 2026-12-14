@@ -1,7 +1,8 @@
 # Releasing experimental source
 
-This repository publishes node source. Mac applications, private operations, and
-wallet keys are separate. A source release is not a network launch: it contains no
+This repository publishes node source and the packaging for the
+[Mac app](MAC-APP.md) built from it. The earlier native Mac wallet, private
+operations, and wallet keys are separate. A source release is not a network launch: it contains no
 official genesis, bootstrap peer list, or migration authorization.
 
 ## Review and validate

@@ -16,6 +16,13 @@ signed payloads, or stored chain data.
   with `--init-alloc`, `--init-block-time`, and `--init-reward` (or the matching
   `FROBENIUS_INIT_*` variables).
 - The publication allowlist admits `src/ui/*.html` for the app's page.
+- **Mac app.** `packaging/mac/` builds `Frobenius.app` and a `.dmg`: a small
+  launcher, the official Node.js program (checked against pinned SHA-256 values),
+  and the committed source with its locked dependencies. A `Mac app` workflow
+  builds and checks it on GitHub and signs and notarizes it when the repository
+  has the certificate secrets; it never publishes a release. `frob app
+  --stdin-stop` stops the wallet and node when the program that started them
+  goes away. See [docs/MAC-APP.md](docs/MAC-APP.md).
 
 Security hardening. None of these change block or transaction validity, signed
 payloads, or stored data, so patched and unpatched nodes interoperate.

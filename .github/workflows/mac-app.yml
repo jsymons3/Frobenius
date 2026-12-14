@@ -1,0 +1,91 @@
+name: Mac app
+
+# Builds the double-click Mac app and keeps it as a build artifact. It never publishes a
+# release: attaching a build to one stays a deliberate, manual step (see docs/MAC-APP.md).
+on:
+  workflow_dispatch:
+    inputs:
+      join:
+        description: Public node address the app joins on first start (optional)
+        required: false
+        default: ''
+      chain_id:
+        description: Network ID of that node (needed with the address)
+        required: false
+        default: ''
+  push:
+    paths:
+      - packaging/mac/**
+      - .github/workflows/mac-app.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Universal .dmg
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.0
+      - name: Load the signing certificate, if this repository has one
+        id: signing
+        env:
+          MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MAC_CERTIFICATE_P12_BASE64" ]; then
+            echo "::notice::No signing certificate is configured, so this build is for testing only."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/frobenius-build.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          printf '%s' "$MAC_CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$MAC_CERTIFICATE_PASSWORD" -f pkcs12 -k "$keychain" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)
+          [ -n "$identity" ] || { echo "::error::The certificate is not a Developer ID Application certificate."; exit 1; }
+          echo "MAC_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          if [ -n "$NOTARY_APPLE_ID" ] && [ -n "$NOTARY_TEAM_ID" ] && [ -n "$NOTARY_PASSWORD" ]; then
+            xcrun notarytool store-credentials frobenius-notary --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" --password "$NOTARY_PASSWORD" --keychain "$keychain" >/dev/null
+            echo "NOTARY_PROFILE=frobenius-notary" >> "$GITHUB_ENV"
+            echo "NOTARY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Signing without notarizing: add the three NOTARY_ secrets to notarize."
+          fi
+      - name: Build
+        env:
+          FROBENIUS_JOIN: ${{ inputs.join }}
+          FROBENIUS_CHAIN_ID: ${{ inputs.chain_id }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: packaging/mac/build.sh
+      - name: Check that the app starts, serves the wallet and stops
+        env:
+          SCREENSHOT: dist/mac/screenshot.png
+        run: packaging/mac/check.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Frobenius-mac-${{ github.sha }}
+          path: |
+            dist/mac/*.dmg
+            dist/mac/SHA256SUMS
+            dist/mac/screenshot.png
+          if-no-files-found: error
+          retention-days: 30
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/frobenius-build.keychain-db" 2>/dev/null || true

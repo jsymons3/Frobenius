@@ -13,6 +13,7 @@ const ROOT_FILES = new Set([
 const PUBLIC_PATHS = [
   /^(src|bin|scripts|test)\/[A-Za-z0-9_/-]+(?:\.test)?\.mjs$/,
   /^src\/ui\/[A-Za-z0-9_-]+\.html$/,
+  /^packaging\/mac\/[A-Za-z0-9_-]+(?:\.entitlements)?\.(?:swift|plist|sh|png)$/,
   /^docs\/[A-Za-z0-9_/-]+\.md$/,
   /^\.github\/workflows\/[A-Za-z0-9_-]+\.ya?ml$/,
 ];

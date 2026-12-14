@@ -27,6 +27,8 @@ joins that exact network. With only `--join`, the app shows what the node report
 and asks you to confirm the network ID before joining. With neither, the app
 asks for a node address on its first screen.
 
+On a Mac, the [packaged app](MAC-APP.md) does the same without a terminal.
+
 ## What it does
 
 - **Wallet.** Create a wallet or restore one from its recovery key. Send Beans

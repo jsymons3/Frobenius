@@ -44,7 +44,8 @@ node bin/frob.mjs app --join https://NODE-ADDRESS --chain-id NETWORK-ID
 The node address and network ID come from whoever runs the network you are
 joining. The app can also validate once the network's validators admit its
 wallet. Read [the app guide](docs/APP.md) for what it stores, how the page is
-protected, and its limits.
+protected, and its limits. On a Mac the same app can be packaged to open with a
+double-click; see [the Mac app guide](docs/MAC-APP.md).
 
 ## Protocol and participation
 
@@ -94,4 +95,4 @@ and a localhost multi-validator integration test.
 
 MIT. See [LICENSE](LICENSE) and [dependency notices](THIRD_PARTY_NOTICES.md).
 The source license does not include private wallet keys, service credentials,
-or the separate Mac application.
+or the earlier, separate native Mac wallet.

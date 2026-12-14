@@ -17,7 +17,7 @@ const HELP = `frob - Frobenius Beans protocol v3 tools
   frob keygen [--out wallet.json]
   frob genesis --name NAME --validator FILE [--validator FILE ...] [--alloc ADDRESS:BEANS ...]
                [--block-time SECONDS] [--reward BEANS] [--supply BEANS] [--out genesis.json]
-  frob app [--join URL [--chain-id ID]] [--data DIR] [--port 8790] [--no-open]
+  frob app [--join URL [--chain-id ID]] [--data DIR] [--port 8790] [--no-open] [--stdin-stop]
                                                               wallet and node in one, in your browser
   frob node --genesis genesis.json --data DIR [--port 8800] [--host 127.0.0.1] [--peer URL ...]
             [--public-url URL] [--validator-key wallet.json] [--min-fee BEANS] [--fast-start]
@@ -111,6 +111,7 @@ const commands = {
     const o = args({
       data: { type: 'string', default: env.FROBENIUS_APP_DIR ?? join(homedir(), '.frobenius') }, port: { type: 'string', default: '8790' },
       join: { type: 'string' }, 'chain-id': { type: 'string', default: env.FROBENIUS_CHAIN_ID }, 'no-open': { type: 'boolean', default: false },
+      'stdin-stop': { type: 'boolean', default: false },
     });
     const dataDir = resolve(o.data);
     const announce = url => {
@@ -146,6 +147,9 @@ const commands = {
     };
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
+    // A program that wraps the app (the Mac launcher) holds standard input open. When it goes
+    // away, however it ends, the wallet and node stop with it instead of running on unseen.
+    if (o['stdin-stop']) process.stdin.on('end', stop).on('error', stop).resume();
   },
 
   keygen() {

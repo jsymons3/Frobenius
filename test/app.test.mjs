@@ -199,3 +199,30 @@ describe('the wallet app', () => {
     assert.equal((await call('/app/state')).data.node.signing, false);
   });
 });
+
+describe('frob app as a wrapped program', () => {
+  it('stops cleanly when the program holding its standard input goes away', async () => {
+    const { spawn } = await import('node:child_process');
+    const { createServer } = await import('node:net');
+    const port = await new Promise(resolve => {
+      const probe = createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+    });
+    const dataDir = mkdtempSync(join(tmpdir(), 'frob-app-stdin-'));
+    cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
+    const cli = new URL('../bin/frob.mjs', import.meta.url).pathname;
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', cli, 'app', '--no-open', '--stdin-stop', '--data', dataDir, '--port', String(port)],
+      { stdio: ['pipe', 'pipe', 'inherit'] });
+    cleanup.push(() => { child.kill('SIGKILL'); });
+    let output = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    const exited = new Promise(resolve => child.on('exit', code => resolve(code)));
+    const sessionFile = join(dataDir, 'session.json');
+    await waitFor(() => existsSync(sessionFile) && /http:\/\/127\.0\.0\.1:\d+\/\?k=/.test(output), 'the app to announce its link');
+    const opened = await fetch(JSON.parse(readFileSync(sessionFile, 'utf8')).url, { redirect: 'manual' });
+    assert.equal(opened.status, 303);
+    assert.match(opened.headers.get('set-cookie'), /^frobenius_session_\d+=/);
+    child.stdin.end();
+    assert.equal(await exited, 0);
+    assert.equal(existsSync(sessionFile), false);
+  });
+});

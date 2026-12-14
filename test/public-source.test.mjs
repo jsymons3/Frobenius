@@ -7,10 +7,10 @@ import { test } from 'node:test';
 import { checkRepository, isPublicPath, publicationIssues } from '../scripts/check-public-source.mjs';
 
 test('public source excludes operational files even when force-added', () => {
-  for (const path of ['src/node.mjs', 'src/ui/app.html', 'test/public-source.test.mjs', 'docs/OPERATORS.md', '.github/workflows/ci.yml']) {
+  for (const path of ['src/node.mjs', 'src/ui/app.html', 'packaging/mac/main.swift', 'packaging/mac/node.entitlements.plist', 'packaging/mac/icon.png', 'test/public-source.test.mjs', 'docs/OPERATORS.md', '.github/workflows/ci.yml']) {
     assert.equal(isPublicPath(path), true, path);
   }
-  for (const path of ['wallet.json', 'genesis.json', 'alice.json', '.env', '.local/key.json', 'data/node.sqlite', 'dist/app.dmg', 'src/app.html', 'src/ui/wallet.vault']) {
+  for (const path of ['wallet.json', 'genesis.json', 'alice.json', '.env', '.local/key.json', 'data/node.sqlite', 'dist/app.dmg', 'src/app.html', 'src/ui/wallet.vault', 'packaging/mac/certificate.p12', 'packaging/mac/Frobenius.dmg', 'packaging/win/setup.sh']) {
     assert.equal(isPublicPath(path), false, path);
   }
   const root = mkdtempSync(join(tmpdir(), 'frobenius-publication-'));
