@@ -96,6 +96,44 @@ node bin/frob.mjs node --genesis .local/genesis.json --data .local/observer-data
 Stop each process with Ctrl-C. Restart with the same key, genesis, and data
 directory; do not generate replacement keys for an ordinary restart.
 
+## One-validator network with `--init`
+
+The quickest way to start a network is a single validator that creates its own
+key and genesis the first time it runs:
+
+```bash
+node bin/frob.mjs node --init my-net --data .local/solo-data --port 8800 \
+  --init-alloc beans1...:60000000 --init-block-time 30 --init-reward 12
+```
+
+The first start writes `validator.json` (the validator's private seed) and
+`genesis.json` into the data directory and prints a `network-created` line with
+the chain ID. Every later start reuses both files; the `--init` options are then
+ignored, because a genesis cannot change. `--init-alloc` gives an address its
+starting balance and may be repeated. The same settings can come from
+`FROBENIUS_INIT_NETWORK`, `FROBENIUS_INIT_ALLOC` (comma-separated),
+`FROBENIUS_INIT_BLOCK_TIME`, and `FROBENIUS_INIT_REWARD`, which suits a
+container: the key is generated on the service's own disk and never has to be
+typed, copied, or stored in a configuration panel.
+
+Know what this is before relying on it:
+
+- One validator is one operator and one point of failure. If it stops, the
+  network stops; if its data directory is lost, the network cannot continue.
+  Back up `validator.json` and `genesis.json` somewhere private.
+- Block rewards accrue to the validator's address. Whoever can read
+  `validator.json` controls those Beans.
+- A validator produces a block every interval even with no transfers. Over a
+  50-block run at one validator the database grew by roughly 10 KB per block
+  before certificate pruning, so a 5-second interval fills a small disk within
+  weeks. Choose a longer interval for a small hosted network and scale the
+  reward to keep the issuance rate you intend.
+- Other people join with the [wallet app](APP.md) or an observer: give them the
+  node's public address and the chain ID. `GET /api/genesis` serves the genesis.
+  Each connected observer holds a long-poll request open, and the listener
+  serves at most 64 requests at once, so one node supports a few dozen observers.
+- Add validators later with the admission process below.
+
 ## Separate operators and internet connections
 
 Each operator should create and retain their own key. To share a public validator

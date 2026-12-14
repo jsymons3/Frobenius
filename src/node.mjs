@@ -544,6 +544,18 @@ class PeerSet {
 
   urls() { return [...this.#peers.values()].filter(peer => peer.bannedUntil <= Date.now()).map(peer => peer.url); }
 
+  /** What the peers that answered their last poll report: how many there are and the greatest height among them. */
+  reachable() {
+    let count = 0;
+    let height = 0;
+    for (const peer of this.#peers.values()) {
+      if (peer.ticks === 0 || peer.failures > 0 || peer.bannedUntil > Date.now()) continue;
+      count += 1;
+      height = Math.max(height, peer.height);
+    }
+    return { count, height };
+  }
+
   /** The peer URL a request came from, when it told us (X-Frobenius-Node header). */
   identify(request) {
     const header = request?.headers?.['x-frobenius-node'];

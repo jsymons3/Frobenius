@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+Wallet app and one-command networks. No change to block or transaction validity,
+signed payloads, or stored chain data.
+
+- **Wallet app.** `frob app` serves a wallet page to this computer only and runs
+  an observer node in the same process: create or restore a wallet, send after
+  reviewing the fee and total, receive, see activity, watch the node, and
+  optionally validate with the wallet's key. The seed is stored encrypted
+  (scrypt, AES-256-GCM); the page needs the session link the app prints and
+  refuses other hosts and origins. See [docs/APP.md](docs/APP.md).
+- **`frob node --init NAME`.** Starts a one-validator network whose key and
+  genesis are created in the data directory on the first run and reused after,
+  with `--init-alloc`, `--init-block-time`, and `--init-reward` (or the matching
+  `FROBENIUS_INIT_*` variables).
+- The publication allowlist admits `src/ui/*.html` for the app's page.
+
 Security hardening. None of these change block or transaction validity, signed
 payloads, or stored data, so patched and unpatched nodes interoperate.
 

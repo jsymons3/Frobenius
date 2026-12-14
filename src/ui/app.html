@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frobenius</title>
+<style nonce="__NONCE__">
+:root {
+  --bg: #fbfbfb; --card: #ffffff; --line: #e3e3e3; --hover: #f3f3f3;
+  --text: #505050; --strong: #161616; --muted: #8a8a8a;
+  --blue: #3898ec; --blue-hover: #2a7fc9; --on-blue: #ffffff;
+  --ok: #0e9f6e; --warn: #b7791f; --bad: #dc2626; --warn-bg: #fdf6e3; --bad-bg: #fdecec; --ok-bg: #e8f7f1;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c0c0e; --card: #161618; --line: #2a2a2e; --hover: #1e1e22;
+    --text: #b9b9c0; --strong: #ffffff; --muted: #7c7c88;
+    --ok: #34d399; --warn: #fbbf24; --bad: #f87171; --warn-bg: #2a2412; --bad-bg: #2c1616; --ok-bg: #11261e;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body { font: 16px/1.5 'Inter Tight', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; }
+[hidden] { display: none !important; }
+.wrap { max-width: 720px; margin: 0 auto; padding: 0 16px 64px; }
+header { display: flex; align-items: center; gap: 12px; padding: 20px 0; flex-wrap: wrap; }
+.mark { width: 34px; height: 34px; flex: none; }
+.brand { font-weight: 800; font-size: 20px; letter-spacing: -0.01em; color: var(--strong); }
+.brand small { display: block; font-weight: 500; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.spacer { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); background: var(--card); font-size: 13px; font-weight: 600; color: var(--strong); }
+.dot { width: 8px; height: 8px; background: var(--muted); }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+.card { background: var(--card); border: 1px solid var(--line); padding: 24px; margin-bottom: 16px; }
+h1 { font-size: 26px; line-height: 1.2; font-weight: 800; color: var(--strong); letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 18px; font-weight: 700; color: var(--strong); }
+.label { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.stack > * + * { margin-top: 14px; }
+.stack > h2:not(:first-child) { margin-top: 30px; }
+.stack > .label + .mono, .stack > .label + .balance, .stack > .balance + .sub { margin-top: 4px; }
+.balance { font-size: clamp(34px, 9vw, 52px); line-height: 1.1; font-weight: 800; color: var(--strong); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.balance span { font-size: 0.4em; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-left: 6px; }
+.sub { font-size: 14px; color: var(--muted); }
+.field label { display: block; margin-bottom: 6px; }
+input, textarea { width: 100%; font: inherit; color: var(--strong); background: var(--card); border: 1px solid var(--line); padding: 11px 12px; border-radius: 0; }
+textarea { resize: vertical; min-height: 84px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.45; }
+input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+button { font: inherit; font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; padding: 12px 18px; border: 1px solid var(--line); background: var(--card); color: var(--strong); cursor: pointer; border-radius: 0; }
+button:hover { background: var(--hover); }
+button.primary { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
+button.primary:hover { background: var(--blue-hover); border-color: var(--blue-hover); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: 0.55; cursor: default; }
+button.link { border: 0; background: none; padding: 0; text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--blue); text-decoration: underline; }
+.tabs { display: flex; border: 1px solid var(--line); border-bottom: 0; background: var(--card); overflow-x: auto; }
+.tabs button { flex: 1; border: 0; border-bottom: 2px solid var(--line); background: none; color: var(--muted); padding: 14px 10px; white-space: nowrap; }
+.tabs button[aria-selected="true"] { color: var(--strong); border-bottom-color: var(--blue); }
+.tabs + .card { border-top: 0; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; color: var(--strong); background: var(--hover); border: 1px solid var(--line); padding: 12px; overflow-wrap: anywhere; user-select: all; }
+.note { font-size: 14px; padding: 12px 14px; border-left: 3px solid var(--line); background: var(--hover); color: var(--text); white-space: pre-line; }
+.note.warn { border-color: var(--warn); background: var(--warn-bg); } .note.bad { border-color: var(--bad); background: var(--bad-bg); color: var(--strong); } .note.ok { border-color: var(--ok); background: var(--ok-bg); color: var(--strong); }
+dl { display: grid; grid-template-columns: minmax(110px, auto) 1fr; gap: 8px 16px; font-size: 14px; }
+dt { color: var(--muted); } dd { color: var(--strong); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.list { list-style: none; }
+.list li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 14px 0; border-top: 1px solid var(--line); }
+.list li:first-child { border-top: 0; padding-top: 0; }
+.list .what { font-weight: 600; color: var(--strong); }
+.list .amt { font-weight: 700; color: var(--strong); font-variant-numeric: tabular-nums; text-align: right; }
+.list .amt.in { color: var(--ok); }
+.list .meta { grid-column: 1 / -1; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--strong); }
+.check input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--strong); color: var(--bg); padding: 10px 16px; font-size: 14px; font-weight: 600; max-width: calc(100vw - 32px); }
+footer { font-size: 13px; color: var(--muted); margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <svg class="mark" viewBox="0 0 34 34" aria-hidden="true"><path d="M17 1 31 9v16l-14 8L3 25V9z" fill="#3898ec"/><path d="M13 9.500c-4 1.500-5.500 6-3.500 10 2 4.200 6.500 6.500 10.500 5 4-1.500 5.500-6 3.500-10-1-2-2.600-2.400-4.200-1.800-2 .8-2.600-.3-3.300-1.700-.6-1.200-1.600-1.900-3-1.500z" fill="#fff"/></svg>
+    <div class="brand">Frobenius<small>Beans wallet</small></div>
+    <div class="spacer"></div>
+    <div class="pill" id="status" hidden><span class="dot" id="status-dot"></span><span id="status-text"></span></div>
+  </header>
+
+  <main id="main"><div class="card"><p>Starting…</p></div></main>
+  <footer id="footer"></footer>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script nonce="__NONCE__">
+'use strict';
+const $ = id => document.getElementById(id);
+const main = $('main');
+let state = null;
+let view = { tab: 'send', step: null, data: null, error: null, busy: false };
+let lastShape = '';
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else if (value === true) node.setAttribute(key, '');
+    else node.setAttribute(key, value);
+  }
+  for (const child of children.flat()) if (child !== null && child !== undefined && child !== false) node.append(child);
+  return node;
+}
+
+async function call(path, body) {
+  const response = await fetch(path, body === undefined ? { cache: 'no-store' } : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  let data = null;
+  try { data = await response.json(); } catch { /* handled below */ }
+  if (!response.ok) throw new Error(data?.error ?? `The app answered with an error (${response.status}).`);
+  return data;
+}
+
+let toastTimer = null;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2600);
+}
+
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); }
+  catch { toast('Copying is blocked here. Select the text and copy it.'); }
+}
+
+/**
+ * Run an action from a button. The form stays as typed while it runs and when it
+ * fails; the error appears in the nearest error slot. Success redraws the screen.
+ */
+async function act(event, fn) {
+  if (view.busy) return;
+  const button = event.currentTarget;
+  let slot = null;
+  for (let node = button.parentElement; node && !slot; node = node.parentElement) slot = node.querySelector('.form-error');
+  const label = button.textContent;
+  view.busy = true; view.error = null;
+  button.disabled = true; button.textContent = 'Working…';
+  if (slot) slot.hidden = true;
+  let failed = null;
+  try { await fn(); } catch (error) { failed = error.message; }
+  view.busy = false;
+  if (failed === null) { await refresh(true); return; }
+  button.disabled = false; button.textContent = label;
+  if (slot) { slot.textContent = failed; slot.hidden = false; } else toast(failed);
+}
+
+/** 1234567.5 -> 1,234,567.5 */
+const fmt = beans => { const [whole, fraction] = String(beans).split('.'); return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? `.${fraction}` : ''); };
+const short = address => `${address.slice(0, 14)}…${address.slice(-8)}`;
+function ago(timestamp) {
+  if (!timestamp) return '';
+  const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000));
+  if (seconds < 60) return 'just now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+  return new Date(timestamp).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+const field = (label, input) => el('div', { class: 'field' }, el('label', { class: 'label', for: input.id, text: label }), input);
+const errorNote = () => el('div', { class: 'note bad form-error', role: 'alert', hidden: true });
+const value = id => $(id)?.value ?? '';
+
+// ------------------------------------------------------------------ screens
+
+function welcome() {
+  const importing = view.step === 'import';
+  return el('div', { class: 'card stack' },
+    el('h1', { text: importing ? 'Bring back a wallet' : 'Create your wallet' }),
+    el('p', { text: importing
+      ? 'Enter the recovery key of a wallet you already have, and choose a password for this computer.'
+      : 'Your wallet lives on this computer. Choose a password to lock it; you will get a recovery key to keep somewhere safe.' }),
+    importing ? field('Recovery key', el('textarea', { id: 'seed', autocomplete: 'off', spellcheck: 'false', placeholder: '64 characters, 0-9 and a-f' })) : null,
+    field(`Password (at least ${state.minPasswordLength} characters)`, el('input', { id: 'pw1', type: 'password', autocomplete: 'new-password' })),
+    field('Password again', el('input', { id: 'pw2', type: 'password', autocomplete: 'new-password' })),
+    errorNote(),
+    el('div', { class: 'row' },
+      el('button', { class: 'primary', text: importing ? 'Restore wallet' : 'Create wallet', onclick: event => act(event, async () => {
+        if (value('pw1') !== value('pw2')) throw new Error('The two passwords do not match.');
+        if (importing) { await call('/app/wallet/import', { seed: value('seed'), password: value('pw1') }); view.step = null; }
+        else { const made = await call('/app/wallet/create', { password: value('pw1') }); view.step = 'saved-key'; view.data = made.seed; }
+      }) }),
+      el('button', { class: 'link', text: importing ? 'Create a new wallet instead' : 'I already have a recovery key', onclick: () => { view.step = importing ? null : 'import'; view.error = null; draw(true); } })),
+  );
+}
+
+function recoveryKey() {
+  return el('div', { class: 'card stack' },
+    el('h1', { text: 'Save your recovery key' }),
+    el('p', { text: 'This key is your wallet. Anyone who has it can spend your Beans, and if you lose both it and this computer, nobody can restore them. Write it down or store it in a password manager.' }),
+    el('div', { class: 'mono', id: 'seed-out', text: view.data }),
+    el('div', { class: 'row' }, el('button', { text: 'Copy key', onclick: () => copy(view.data, 'Recovery key') })),
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'saved', onchange: () => { $('continue').disabled = !$('saved').checked; } }), el('span', { text: 'I saved the recovery key somewhere safe.' })),
+    el('div', { class: 'row' }, el('button', { class: 'primary', id: 'continue', disabled: true, text: 'Continue', onclick: () => { view.step = null; view.data = null; draw(true); } })),
+  );
+}
+
+function joinNetwork() {
+  const preview = view.step === 'join-confirm' ? view.data : null;
+  if (preview) {
+    return el('div', { class: 'card stack' },
+      el('h1', { text: `Join “${preview.name}”?` }),
+      el('p', { text: 'Check this with whoever invited you. The network ID is the only thing that tells two networks apart.' }),
+      el('dl', {},
+        el('dt', { text: 'Node' }), el('dd', { text: preview.origin }),
+        el('dt', { text: 'Validators' }), el('dd', { text: String(preview.validators) }),
+        el('dt', { text: 'Supply' }), el('dd', { text: `${fmt(preview.totalSupply)} Beans (${fmt(preview.allocated)} allocated at the start)` }),
+        el('dt', { text: 'Block reward' }), el('dd', { text: `${preview.blockReward} Beans every ${preview.blockInterval / 1000} seconds` })),
+      el('div', { class: 'label', text: 'Network ID' }),
+      el('div', { class: 'mono', text: preview.chainId }),
+      preview.expectedChainId === preview.chainId ? el('div', { class: 'note ok', text: 'This matches the network ID you started the app with.' }) : null,
+      preview.expectedChainId && preview.expectedChainId !== preview.chainId ? el('div', { class: 'note bad', text: `This is not the network you started the app with, which was:\n${preview.expectedChainId}` }) : null,
+      preview.secure ? null : el('div', { class: 'note warn', text: 'This node is not reached over https, so someone on the connection could alter what it reports.' }),
+      errorNote(),
+      el('div', { class: 'row' },
+        el('button', { class: 'primary', text: 'Join this network', onclick: event => act(event, async () => { await call('/app/network/join', { node: preview.origin, chainId: preview.chainId }); view.step = null; view.data = null; }) }),
+        el('button', { text: 'Back', onclick: () => { view.step = null; view.data = null; view.error = null; draw(true); } })));
+  }
+  return el('div', { class: 'card stack' },
+    el('h1', { text: 'Join a network' }),
+    el('p', { text: 'Enter the address of a Frobenius node you were given. This computer then downloads and checks the chain itself.' }),
+    state.notice ? el('div', { class: 'note warn', text: state.notice }) : null,
+    field('Node address', el('input', { id: 'node-url', type: 'url', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', placeholder: 'https://', value: state.suggestedNode ?? '' })),
+    errorNote(),
+    el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Continue', onclick: event => act(event, async () => { view.data = await call('/app/network/preview', { node: value('node-url') }); view.step = 'join-confirm'; }) })));
+}
+
+function unlockBox(reason) {
+  return el('div', { class: 'stack' },
+    el('p', { text: reason }),
+    field('Password', el('input', { id: 'unlock-pw', type: 'password', autocomplete: 'current-password', onkeydown: event => { if (event.key === 'Enter') $('unlock-go').click(); } })),
+    errorNote(),
+    el('div', { class: 'row' }, el('button', { class: 'primary', id: 'unlock-go', text: 'Unlock', onclick: event => act(event, () => call('/app/wallet/unlock', { password: value('unlock-pw') })) })));
+}
+
+function sendTab() {
+  if (!state.wallet.unlocked) return unlockBox('Unlock your wallet to send Beans.');
+  if (view.step === 'sent') {
+    return el('div', { class: 'stack' },
+      el('div', { class: 'note ok', text: `Sent ${fmt(view.data.amount)} Beans. It shows as pending until the next block confirms it.` }),
+      el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Send more', onclick: () => { view.step = null; view.data = null; draw(true); } }), el('button', { text: 'See activity', onclick: () => { view.step = null; view.tab = 'activity'; draw(true); } })));
+  }
+  if (view.step === 'review') {
+    const quote = view.data;
+    return el('div', { class: 'stack' },
+      el('h2', { text: 'Check before you send' }),
+      el('p', { text: 'A confirmed transfer cannot be undone.' }),
+      el('dl', {},
+        el('dt', { text: 'To' }), el('dd', { text: quote.to }),
+        el('dt', { text: 'Amount' }), el('dd', { text: `${fmt(quote.amount)} Beans` }),
+        el('dt', { text: 'Network fee' }), el('dd', { text: `${quote.fee} Beans` }),
+        el('dt', { text: 'Total' }), el('dd', { text: `${fmt(quote.total)} Beans` }),
+        quote.memo ? [el('dt', { text: 'Note' }), el('dd', { text: quote.memo })] : null),
+      errorNote(),
+      el('div', { class: 'row' },
+        el('button', { class: 'primary', text: `Send ${fmt(quote.amount)} Beans`, onclick: event => act(event, async () => { await call('/app/send', { to: quote.to, amount: quote.amount, memo: quote.memo }); view.step = 'sent'; }) }),
+        el('button', { text: 'Back', onclick: () => { view.step = null; view.error = null; draw(true); } })));
+  }
+  const draft = view.data ?? {};
+  return el('div', { class: 'stack' },
+    field('To (a Bean address)', el('textarea', { id: 'send-to', autocomplete: 'off', spellcheck: 'false', placeholder: 'beans1…' }, draft.to ?? '')),
+    field('Amount in Beans', el('input', { id: 'send-amount', inputmode: 'decimal', autocomplete: 'off', placeholder: '0', value: draft.amount ?? '' })),
+    field('Note (optional, visible to everyone)', el('input', { id: 'send-memo', maxlength: '140', autocomplete: 'off', value: draft.memo ?? '' })),
+    errorNote(),
+    state.node.synced ? null : el('div', { class: 'note warn', text: 'This computer is still catching up with the network, so the balance shown may be out of date.' }),
+    el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Review', onclick: event => act(event, async () => {
+      const input = { to: value('send-to').replace(/\s+/g, ''), amount: value('send-amount').trim(), memo: value('send-memo') };
+      view.data = input;
+      view.data = await call('/app/send/quote', input);
+      view.step = 'review';
+    }) })));
+}
+
+function receiveTab() {
+  return el('div', { class: 'stack' },
+    el('p', { text: 'Give this address to whoever is sending you Beans. It is safe to share.' }),
+    el('div', { class: 'mono', text: state.wallet.address }),
+    el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Copy address', onclick: () => copy(state.wallet.address, 'Address') })));
+}
+
+function activityTab() {
+  const items = [...state.account.pending, ...state.account.transactions];
+  if (!items.length) return el('p', { text: 'Nothing yet. Transfers you send or receive will appear here.' });
+  const title = { send: 'Sent', receive: 'Received', reward: 'Validator reward', genesis: 'Starting balance', self: 'Sent to yourself' };
+  return el('ul', { class: 'list' }, items.map(item => {
+    const incoming = ['receive', 'reward', 'genesis'].includes(item.type);
+    const other = item.type === 'send' ? `to ${short(item.to)}` : item.type === 'receive' ? `from ${short(item.from)}` : '';
+    const when = item.status === 'pending' ? 'Pending' : `${ago(item.timestamp)} · block ${item.height}`;
+    return el('li', {},
+      el('span', { class: 'what', text: title[item.type] ?? item.type }),
+      el('span', { class: `amt${incoming ? ' in' : ''}`, text: `${incoming ? '+' : item.type === 'self' ? '' : '−'}${fmt(item.amount)}` }),
+      el('span', { class: 'meta', text: [when, other, item.memo && item.type !== 'reward' && item.type !== 'genesis' ? `“${item.memo}”` : ''].filter(Boolean).join(' · ') }));
+  }));
+}
+
+function nodeTab() {
+  const node = state.node;
+  const role = node.signing ? 'Validator: this computer votes on blocks' : 'Observer: this computer checks every block';
+  const parts = [
+    el('h2', { text: 'This computer is a node' }),
+    el('p', { text: 'While the app is open it downloads every block, checks the signatures itself, and passes transfers along. Your balance never depends on trusting someone else’s server.' }),
+    el('dl', {},
+      el('dt', { text: 'Role' }), el('dd', { text: role }),
+      el('dt', { text: 'Block' }), el('dd', { text: `${node.height}${node.peerHeight > node.height ? ` of ${node.peerHeight}` : ''} · last one ${ago(node.tipTimestamp) || 'not yet'}` }),
+      el('dt', { text: 'Connected to' }), el('dd', { text: `${node.peers} of ${state.network.peers.length} known node${state.network.peers.length === 1 ? '' : 's'}` }),
+      el('dt', { text: 'Validators' }), el('dd', { text: `${node.validatorCount} (a block needs ${node.quorum} of them)` }),
+      el('dt', { text: 'Beans issued' }), el('dd', { text: `${fmt(node.issuedSupply)} of ${fmt(node.totalSupply)}` }),
+      el('dt', { text: 'Network' }), el('dd', { text: state.network.name })),
+    el('div', { class: 'label', text: 'Network ID' }),
+    el('div', { class: 'mono', text: state.network.chainId }),
+
+    el('h2', { text: 'Become a validator' }),
+    el('p', { text: 'Validators take turns proposing blocks and earn the block reward. The current validators have to approve each new one, so this takes two steps.' }),
+  ];
+  if (node.inValidatorSet) {
+    parts.push(el('div', { class: 'note ok', text: 'This wallet is an approved validator.' }));
+  } else {
+    parts.push(el('p', { text: '1. Send your validator request to the people running the network and wait for them to approve it.' }),
+      el('div', { class: 'row' }, el('button', { text: 'Copy validator request', onclick: async () => { try { copy(JSON.stringify(await call('/app/validator/record'), null, 2), 'Validator request'); } catch (error) { toast(error.message); } } })),
+      el('p', { text: '2. Turn validating on below, and keep this computer running and online.' }));
+  }
+  if (node.validating) {
+    if (node.needsUnlockToValidate) parts.push(el('div', { class: 'note warn', text: 'Validating is on, but it starts only after you unlock the wallet.' }), state.wallet.unlocked ? null : unlockBox('Unlock to start validating.'));
+    else if (!node.signing) parts.push(el('div', { class: 'note', text: 'Validating is on. This computer will start voting as soon as the network approves this wallet.' }));
+    parts.push(el('div', { class: 'row' }, el('button', { text: 'Stop validating', onclick: event => act(event, () => call('/app/validator', { enabled: false })) })));
+  } else if (!state.wallet.unlocked) {
+    parts.push(unlockBox('Unlock your wallet to turn validating on.'));
+  } else {
+    parts.push(
+      el('div', { class: 'note warn', text: 'Only ever validate with this wallet on one computer at a time. Two computers voting with the same wallet can break the network’s safety. A validator that is often offline slows everyone down.' }),
+      errorNote(),
+      el('div', { class: 'row' }, el('button', { text: 'Start validating with this wallet', onclick: event => act(event, () => call('/app/validator', { enabled: true })) })));
+  }
+
+  parts.push(el('h2', { text: 'Wallet safety' }));
+  if (view.step === 'backup') {
+    parts.push(el('div', { class: 'stack' }, view.data
+      ? [el('div', { class: 'mono', text: view.data }), el('div', { class: 'row' }, el('button', { text: 'Copy key', onclick: () => copy(view.data, 'Recovery key') }), el('button', { text: 'Hide', onclick: () => { view.step = null; view.data = null; draw(true); } }))]
+      : [field('Password', el('input', { id: 'backup-pw', type: 'password', autocomplete: 'current-password' })), errorNote(),
+        el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Show recovery key', onclick: event => act(event, async () => { view.data = (await call('/app/wallet/backup', { password: value('backup-pw') })).seed; }) }), el('button', { text: 'Cancel', onclick: () => { view.step = null; view.error = null; draw(true); } }))]));
+  } else {
+    parts.push(el('div', { class: 'row' },
+      el('button', { text: 'Show recovery key', onclick: () => { view.step = 'backup'; view.data = null; view.error = null; draw(true); } }),
+      state.wallet.unlocked ? el('button', { text: 'Lock wallet', onclick: event => act(event, () => call('/app/wallet/lock', {})) }) : null,
+      el('button', { class: 'danger', text: 'Leave this network', onclick: event => { if (confirm('Leave this network? Your wallet stays; the app will ask which network to join.')) act(event, () => call('/app/network/leave', {})); } })));
+  }
+  if (state.events.length) {
+    parts.push(el('h2', { text: 'Recent node messages' }), el('ul', { class: 'list' }, state.events.map(entry => el('li', {}, el('span', { class: 'what', text: entry.event }), el('span', { class: 'sub', text: ago(entry.time) }), el('span', { class: 'meta', text: entry.detail })))));
+  }
+  return el('div', { class: 'stack' }, parts);
+}
+
+function home() {
+  const account = state.account;
+  const pendingDiffers = account.pendingBalance !== account.balance;
+  const tabs = [['send', 'Send'], ['receive', 'Receive'], ['activity', 'Activity'], ['node', 'Node']];
+  const body = { send: sendTab, receive: receiveTab, activity: activityTab, node: nodeTab }[view.tab]();
+  return [
+    el('div', { class: 'card stack' },
+      el('div', { class: 'label', text: 'Balance' }),
+      el('div', { class: 'balance', id: 'balance' }, fmt(account.balance), el('span', { text: 'Beans' })),
+      pendingDiffers ? el('div', { class: 'sub', text: `${fmt(account.pendingBalance)} after pending transfers` }) : null),
+    el('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label]) => el('button', { role: 'tab', 'aria-selected': String(view.tab === id), text: label, onclick: () => { view.tab = id; view.step = null; view.data = null; view.error = null; draw(true); } }))),
+    el('div', { class: 'card', role: 'tabpanel' }, body),
+  ];
+}
+
+// ------------------------------------------------------------------ drawing
+
+function drawStatus() {
+  const pill = $('status');
+  if (!state?.node) { pill.hidden = true; return; }
+  const node = state.node;
+  let kind = 'ok';
+  let text = `In sync · block ${node.height}`;
+  if (node.peers === 0 && node.connecting) { kind = 'warn'; text = 'Connecting…'; }
+  else if (node.peers === 0) { kind = 'bad'; text = 'Not connected'; }
+  else if (!node.synced) { kind = 'warn'; text = `Catching up · ${node.height} of ${node.peerHeight}`; }
+  else if (node.stalled) { kind = 'warn'; text = `Network paused at block ${node.height}`; }
+  $('status-dot').className = `dot ${kind}`;
+  $('status-text').textContent = text;
+  pill.hidden = false;
+}
+
+function screen() {
+  if (view.step === 'saved-key') return 'key';
+  if (!state.wallet.exists) return 'welcome';
+  if (!state.network) return 'join';
+  return 'home';
+}
+
+/** Redraw only when something a person can see changed, so typing is never interrupted. */
+function draw(force = false) {
+  if (!state) return;
+  drawStatus();
+  $('footer').textContent = state.software;
+  const which = screen();
+  const shape = JSON.stringify([which, state.wallet, state.network?.chainId, state.account, state.node && [state.node.height, state.node.peers, state.node.synced, state.node.signing, state.node.validating, state.node.inValidatorSet, state.node.needsUnlockToValidate], state.events.length]);
+  // While a form is open, leave it alone unless the action itself asked for a redraw.
+  const typing = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) || [...main.querySelectorAll('input, textarea')].some(input => input.value && input.type !== 'checkbox');
+  if (!force && (shape === lastShape || typing)) { if (which === 'home' && !typing && $('balance')) $('balance').firstChild.textContent = fmt(state.account.balance); return; }
+  lastShape = shape;
+  const content = which === 'key' ? recoveryKey() : which === 'welcome' ? welcome() : which === 'join' ? joinNetwork() : home();
+  main.replaceChildren(...[content].flat());
+}
+
+async function refresh(force = false) {
+  try { state = await call('/app/state'); }
+  catch (error) {
+    if (!state) main.replaceChildren(el('div', { class: 'card stack' }, el('h1', { text: 'The app is not answering' }), el('p', { text: error.message })));
+    else { $('status-dot').className = 'dot bad'; $('status-text').textContent = 'App stopped'; $('status').hidden = false; }
+    return;
+  }
+  draw(force);
+}
+
+refresh(true);
+setInterval(() => { if (!view.busy) refresh(); }, 3000);
+</script>
+</body>
+</html>

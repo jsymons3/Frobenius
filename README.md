@@ -2,8 +2,8 @@
 
 Experimental node software for Frobenius, whose currency unit is the **Bean**.
 This public repository contains the protocol, full node, command-line wallet,
-transaction-signing library, tests, and operator documentation. The native Mac
-wallet is a separate application.
+the [wallet app](docs/APP.md), transaction-signing library, tests, and operator
+documentation. The earlier native Mac wallet is a separate application.
 
 **Status: protocol v3, permissioned Byzantine fault tolerant consensus.** Approved
 validators have equal voting power. Anyone can run an observer. Open staking,
@@ -30,6 +30,21 @@ npm run check:public
 Start an isolated development network using the [operator guide](docs/OPERATORS.md).
 Generate private wallets under `.local/keys/`, which is ignored by Git. Never use
 the published deterministic test keys for real holdings or a public network.
+
+## Wallet app
+
+`frob app` is a wallet and a node in one. It keeps an encrypted wallet on your
+computer, runs an observer node that verifies the chain itself, and shows both
+in your browser on macOS, Windows, or Linux:
+
+```sh
+node bin/frob.mjs app --join https://NODE-ADDRESS --chain-id NETWORK-ID
+```
+
+The node address and network ID come from whoever runs the network you are
+joining. The app can also validate once the network's validators admit its
+wallet. Read [the app guide](docs/APP.md) for what it stores, how the page is
+protected, and its limits.
 
 ## Protocol and participation
 
@@ -60,6 +75,7 @@ for the distinction between economic ownership and consensus voting power.
 | Document | Purpose |
 | --- | --- |
 | [Protocol specification](docs/SPEC.md) | Current v3 rules, encodings, certificates, APIs, and known gaps |
+| [Wallet app](docs/APP.md) | The browser wallet with a built-in node: use, storage, and protections |
 | [Operator guide](docs/OPERATORS.md) | Local setup, admission, storage, upgrades, and recovery |
 | [Exchange integration](docs/EXCHANGE.md) | Deposits, withdrawals, signing, nonces, fees, and finality |
 | [Network status](docs/NETWORKS.md) | Current networks and information required for a v3 launch |
@@ -68,8 +84,9 @@ for the distinction between economic ownership and consensus voting power.
 | [Security policy](SECURITY.md) | Private vulnerability reporting and experimental-software scope |
 | [Provenance](docs/PROVENANCE.md) | Source history and publication boundary |
 
-`src/` contains the consensus engine, chain, cryptography, networking, storage, and
-transaction construction. `bin/frob.mjs` is the CLI. `test/` includes protocol
+`src/` contains the consensus engine, chain, cryptography, networking, storage,
+transaction construction, and the wallet app (`app.mjs`, `vault.mjs`, `ui/`).
+`bin/frob.mjs` is the CLI. `test/` includes protocol
 vectors, recovery and synchronization regressions, a deterministic simulator,
 and a localhost multi-validator integration test.
 
