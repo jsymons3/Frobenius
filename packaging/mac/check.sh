@@ -9,7 +9,12 @@ APP="$ROOT/dist/mac/Frobenius.app"
 DATA=$(mktemp -d)
 PORT_FILE="$DATA/session.json"
 LAUNCHER_PID=
-cleanup() { [ -z "$LAUNCHER_PID" ] || kill -9 "$LAUNCHER_PID" 2>/dev/null || true; pkill -9 -f "$APP/Contents/MacOS/node" 2>/dev/null || true; rm -rf "$DATA"; }
+WALLET_PID=
+cleanup() {
+  [ -z "$LAUNCHER_PID" ] || kill -9 "$LAUNCHER_PID" 2>/dev/null || true
+  [ -z "$WALLET_PID" ] || kill -9 "$WALLET_PID" 2>/dev/null || true
+  rm -rf "$DATA"
+}
 trap cleanup EXIT
 fail() { echo "FAILED: $*" >&2; exit 1; }
 
@@ -23,18 +28,37 @@ archs=$(lipo -archs "$APP/Contents/MacOS/Frobenius")
 echo "ok: signature, architectures and bundled command line"
 
 start() {
+  local pid url page state
   FROBENIUS_APP_DIR="$DATA" FROBENIUS_NO_BROWSER=1 "$APP/Contents/MacOS/Frobenius" >"$DATA/launcher.log" 2>&1 &
   LAUNCHER_PID=$!
   for _ in $(seq 1 60); do
-    [ -f "$PORT_FILE" ] && return 0
-    kill -0 "$LAUNCHER_PID" 2>/dev/null || { cat "$DATA/launcher.log" >&2; fail "the app exited while starting"; }
+    kill -0 "$LAUNCHER_PID" 2>/dev/null || fail "the app exited while starting"
+    if [ -s "$PORT_FILE" ]; then
+      pid=$(sed -n 's/.*"pid":\([1-9][0-9]*\),.*/\1/p' "$PORT_FILE")
+      url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' "$PORT_FILE")
+      if [ -n "$pid" ] && [[ "$url" == http://127.0.0.1:*/\?k=* ]]; then
+        # Check only the child of this launch. Another copy might be running.
+        [ "$(ps -p "$pid" -o ppid= | tr -d ' ')" = "$LAUNCHER_PID" ] || fail "unexpected wallet process"
+        WALLET_PID=$pid
+        # The session file precedes stdin-stop setup. Wait for the event loop on both launches.
+        page=$(curl --silent --show-error --fail --max-time 15 --location --cookie-jar "$DATA/cookies" "$url")
+        [[ "$page" == *"<title>"*Frobenius* ]] || fail "the wallet page did not load"
+        state=$(curl --silent --show-error --fail --max-time 15 --cookie "$DATA/cookies" "${url%%/\?*}/app/state")
+        [[ "$state" == *'"wallet"'* ]] || fail "the wallet did not answer"
+        return 0
+      fi
+    fi
     sleep 0.5
   done
   fail "the app did not start its wallet within 30 seconds"
 }
 stopped() {
   for _ in $(seq 1 40); do
-    if [ ! -f "$PORT_FILE" ] && ! pgrep -f "$APP/Contents/MacOS/node" >/dev/null; then return 0; fi
+    if ! kill -0 "$WALLET_PID" 2>/dev/null; then
+      WALLET_PID=
+      [ ! -f "$PORT_FILE" ] || fail "the wallet exited but left its session file behind"
+      return 0
+    fi
     sleep 0.5
   done
   return 1
@@ -49,11 +73,6 @@ gone() {
 }
 
 start
-url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' "$PORT_FILE")
-page=$(curl --silent --show-error --max-time 15 --location --cookie-jar "$DATA/cookies" --cookie "$DATA/cookies" "$url")
-[[ "$page" == *"<title>"*Frobenius* ]] || fail "the wallet page did not load from $url"
-state=$(curl --silent --show-error --max-time 15 --cookie "$DATA/cookies" "${url%%/\?*}/app/state")
-[[ "$state" == *'"wallet"'* ]] || fail "the wallet did not answer: $state"
 echo "ok: the app started and served the wallet page"
 if [ -n "${SCREENSHOT:-}" ]; then sleep 2; screencapture -x "$SCREENSHOT" || true; fi
 
@@ -67,6 +86,7 @@ echo "ok: quitting stopped the wallet and node"
 # Kill the launcher outright: the wallet and node must not be left running unseen.
 start
 kill -9 "$LAUNCHER_PID"
+wait "$LAUNCHER_PID" 2>/dev/null || true
 LAUNCHER_PID=
 stopped || fail "the wallet and node kept running after the app was killed"
 echo "ok: killing the app stopped the wallet and node"
