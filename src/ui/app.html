@@ -52,6 +52,7 @@ button.primary { background: var(--blue); border-color: var(--blue); color: var(
 button.primary:hover { background: var(--blue-hover); border-color: var(--blue-hover); }
 button.danger { color: var(--bad); }
 button:disabled { opacity: 0.55; cursor: default; }
+a.claim { color: var(--blue); font-weight: 600; text-underline-offset: 3px; }
 button.link { border: 0; background: none; padding: 0; text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--blue); text-decoration: underline; }
 .tabs { display: flex; border: 1px solid var(--line); border-bottom: 0; background: var(--card); overflow-x: auto; }
 .tabs button { flex: 1; border: 0; border-bottom: 2px solid var(--line); background: none; color: var(--muted); padding: 14px 10px; white-space: nowrap; }
@@ -281,11 +282,26 @@ function sendTab() {
     }) })));
 }
 
+// The optional sign-up runs on F³. Only the public receive address goes in
+// the fragment, never a session token, password or recovery key.
+function welcomeBeans() {
+  if (state.network?.chainId !== 'frobenius-beans-1f8b0c85557068452a2ae22487b39d2ebac521f419d5750cdc9a3a958c9fe4bf0ffd49a8903a0e22c0806ef57bceba17' ||
+      !/^beans1[0-9a-f]{104}$/.test(state.wallet.address)) return null;
+  return el('div', { class: 'note' },
+    el('a', {
+      class: 'claim', target: '_blank', rel: 'noopener noreferrer',
+      href: 'https://f-3.ai/frobenius/receive#' + state.wallet.address,
+      text: 'Request 10 welcome Beans on F³ ↗',
+    }),
+    el('p', { text: 'One grant per verified F³ account while available. Check your public address on the website. Never share your recovery key.' }));
+}
+
 function receiveTab() {
   return el('div', { class: 'stack' },
     el('p', { text: 'Give this address to whoever is sending you Beans. It is safe to share.' }),
     el('div', { class: 'mono', text: state.wallet.address }),
-    el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Copy address', onclick: () => copy(state.wallet.address, 'Address') })));
+    el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Copy address', onclick: () => copy(state.wallet.address, 'Address') })),
+    welcomeBeans());
 }
 
 function activityTab() {
@@ -369,7 +385,8 @@ function home() {
     el('div', { class: 'card stack' },
       el('div', { class: 'label', text: 'Balance' }),
       el('div', { class: 'balance', id: 'balance' }, fmt(account.balance), el('span', { text: 'Beans' })),
-      pendingDiffers ? el('div', { class: 'sub', text: `${fmt(account.pendingBalance)} after pending transfers` }) : null),
+      pendingDiffers ? el('div', { class: 'sub', text: `${fmt(account.pendingBalance)} after pending transfers` }) : null,
+      account.balance === '0' && !pendingDiffers && view.tab !== 'receive' ? welcomeBeans() : null),
     el('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label]) => el('button', { role: 'tab', 'aria-selected': String(view.tab === id), text: label, onclick: () => { view.tab = id; view.step = null; view.data = null; view.error = null; draw(true); } }))),
     el('div', { class: 'card', role: 'tabpanel' }, body),
   ];
