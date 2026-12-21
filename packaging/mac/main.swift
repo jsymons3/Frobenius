@@ -48,6 +48,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let script = resources.appendingPathComponent("app/bin/frob.mjs")
         var arguments = ["--disable-warning=ExperimentalWarning", script.path, "app", "--no-open", "--stdin-stop"]
+        // Packaging checks use a temporary wallet and must coexist with an open app.
+        if ProcessInfo.processInfo.environment["FROBENIUS_NO_BROWSER"] == "1",
+           ProcessInfo.processInfo.environment["FROBENIUS_APP_DIR"] != nil {
+            arguments += ["--port", "0"]
+        }
         // A build can carry the network it is meant for, so that the first start joins it.
         if let data = try? Data(contentsOf: resources.appendingPathComponent("network.json")),
            let object = try? JSONSerialization.jsonObject(with: data),
